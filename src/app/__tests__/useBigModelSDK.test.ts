@@ -2,9 +2,9 @@
  * @file: useBigModelSDK.test.ts
  * @description: useBigModelSDK.test.ts description
  * @author: YanYuCloudCube Team
- * @version: v1.0.0
+ * @version: v1.0.1
  * @created: 2026-03-31
- * @updated: 2026-03-31
+ * @updated: 2026-12-28
  * @status: active
  * @tags: [type]
  */
@@ -286,9 +286,11 @@ describe("useBigModelSDK", () => {
       });
 
       // streaming should be true at some point during the stream
+      // 整段 mock 流本地就要约 4.7 秒，离 5 秒的默认超时太近；慢的 runner（NAS 上的 Gitea runner）会超时误报，
+      // 这里放宽到 20 秒——断言的是「流会结束且结束后 streaming 复位」，不是时长
       await waitFor(() => {
         expect(streamDone).toBe(true);
-      }, { timeout: 5000 });
+      }, { timeout: 20000 });
 
       expect(result.current.streaming).toBe(false);
     });
