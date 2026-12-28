@@ -16,6 +16,11 @@
 #
 # 覆盖率门槛: 棘轮基线 45/44/31/44 (lines/functions/branches/statements)，
 #   随测试补齐逐步上调至 80/70/80/80（见 vitest.config.ts）
+#
+# 平台分流（Gitea 为源仓，GitHub 为镜像）:
+#   - 产物步骤按 github.server_url 分流：GitHub 用官方 actions/*-artifact@v7，
+#     Gitea 用去掉 GHES 检查的同源副本（官方版把非 github.com 一律判为 GHES 并报错）
+#   - E2E 冒烟与 PR 覆盖率评论只在 GitHub 侧跑：浏览器类任务不进 NAS 上的 Gitea runner
 # ============================================================================
 
 name: YYC³ CI
@@ -132,29 +137,45 @@ jobs:
         continue-on-error: false
 
       # --------------------------------------------------------
-      # 上传测试结果
+      # 上传测试结果（产物按平台分流）
       # --------------------------------------------------------
       - name: Upload test results
-        if: always()
+        if: always() && github.server_url == 'https://github.com'
         uses: actions/upload-artifact@v7
         with:
           name: test-results
           path: test-results/
           retention-days: 30
 
+      - name: (Gitea) Upload test results
+        if: always() && github.server_url != 'https://github.com'
+        uses: ChristopherHX/gitea-upload-artifact@81f940d004763f986ba3582c007fd842dd5cb0d7
+        with:
+          name: test-results
+          path: test-results/
+          retention-days: 30
+
       - name: Upload coverage report
-        if: always()
+        if: always() && github.server_url == 'https://github.com'
         uses: actions/upload-artifact@v7
         with:
           name: coverage-report
           path: coverage/
           retention-days: 30
 
+      - name: (Gitea) Upload coverage report
+        if: always() && github.server_url != 'https://github.com'
+        uses: ChristopherHX/gitea-upload-artifact@81f940d004763f986ba3582c007fd842dd5cb0d7
+        with:
+          name: coverage-report
+          path: coverage/
+          retention-days: 30
+
       # --------------------------------------------------------
-      # PR 覆盖率评论 (仅 PR 触发)
+      # PR 覆盖率评论 (仅 PR 触发；该 action 未镜像到 Gitea，只在 GitHub 侧跑)
       # --------------------------------------------------------
       - name: Coverage summary
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && github.server_url == 'https://github.com'
         uses: davelosert/vitest-coverage-report-action@v2
         with:
           json-summary-path: coverage/coverage-summary.json
@@ -211,6 +232,7 @@ jobs:
           echo "✅ 部署包完整性校验通过"
 
       - name: Upload Pages bundle
+        if: github.server_url == 'https://github.com'
         uses: actions/upload-artifact@v7
         with:
           name: pages-dist
@@ -219,14 +241,26 @@ jobs:
           # .nojekyll 为隐藏文件，默认会被排除导致部署校验失败
           include-hidden-files: true
 
+      # Gitea 侧副本基于 artifact v4 早期版本，不识别 include-hidden-files；.nojekyll 只在 GitHub Pages 部署时需要
+      - name: (Gitea) Upload Pages bundle
+        if: github.server_url != 'https://github.com'
+        uses: ChristopherHX/gitea-upload-artifact@81f940d004763f986ba3582c007fd842dd5cb0d7
+        with:
+          name: pages-dist
+          path: dist/
+          retention-days: 7
+
   # ============================================================
   # 3. E2E 冒烟（落档 72 / E 阶段治理第一批）
   #    产物 dist 由 build job 提供（pages-dist），webServer 起本地
   #    deploy/server.mjs（PORT=3999）跑真实浏览器冒烟；不依赖 agent/OpsPanel
   #    外部服务（断开空态属真实性行为，不作为失败条件）
+  #
+  # 只在 GitHub 侧运行：浏览器类任务不进 NAS 上的 Gitea runner（内存上限 3GB，起不了 Chromium）
   # ============================================================
   e2e:
     name: E2E Smoke (Playwright)
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     needs: [build]
