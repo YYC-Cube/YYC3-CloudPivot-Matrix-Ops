@@ -2,9 +2,9 @@
  * @file: credential-crypto.ts
  * @description: 设备绑定凭据加密 — 非导出 AES-GCM 密钥存 IndexedDB（落档 64）
  * @author: YanYuCloudCube Team
- * @version: v1.0.0
+ * @version: v1.0.1
  * @created: 2026-11-21
- * @updated: 2026-11-21
+ * @updated: 2026-12-28
  * @status: active
  * @tags: [lib],[crypto],[credentials],[storage]
  *
@@ -287,10 +287,15 @@ async function decryptParsed(document: Record<string, unknown>, spec: Credential
  * - setItem：解析 → 加密指定字段 → 写 localStorage（磁盘态恒为密文）
  * - getItem：读 → 解密指定字段 → 返回 JSON（内存态为明文）；检测到历史明文时
  *   fire-and-forget 回写密文（一次性升级）
+ *
+ * 三个方法都是异步的：调用方（persist 中间件）不等待它们。测试环境里 jsdom 可能在
+ * 落盘途中已被拆除（全局 `localStorage` 不存在），此时按无操作返回——否则会变成
+ * 未处理的 Promise 拒绝，让整轮 vitest 以非零退出（慢 runner 上必现）。
  */
 export function createCredentialAwareStorage(spec: CredentialFieldSpec) {
   return {
     getItem: async (name: string): Promise<string | null> => {
+      if (typeof localStorage === "undefined") { return null; }
       const raw = localStorage.getItem(name);
       if (!raw) { return null; }
       try {
@@ -303,7 +308,9 @@ export function createCredentialAwareStorage(spec: CredentialFieldSpec) {
             try {
               const fresh = JSON.parse(JSON.stringify(parsed)) as Record<string, unknown>;
               await encryptParsed(fresh, spec);
-              localStorage.setItem(name, JSON.stringify(fresh));
+              if (typeof localStorage !== "undefined") {
+                localStorage.setItem(name, JSON.stringify(fresh));
+              }
             } catch { /* ignore */ }
           })();
         }
@@ -316,12 +323,17 @@ export function createCredentialAwareStorage(spec: CredentialFieldSpec) {
       try {
         const parsed = JSON.parse(value) as Record<string, unknown>;
         await encryptParsed(parsed, spec);
-        localStorage.setItem(name, JSON.stringify(parsed));
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem(name, JSON.stringify(parsed));
+        }
       } catch {
-        localStorage.setItem(name, value);
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem(name, value);
+        }
       }
     },
     removeItem: async (name: string): Promise<void> => {
+      if (typeof localStorage === "undefined") { return; }
       localStorage.removeItem(name);
     },
   };
